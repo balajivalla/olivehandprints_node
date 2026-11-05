@@ -63,11 +63,12 @@ model User {
   role     UserRole @default(CUSTOMER)
   isActive Boolean  @default(true)
 
-  addresses Address[]
-  cart      Cart?
-  wishlist  Wishlist?
-  orders    Order[]
-  reviews   Review[]
+  addresses     Address[]
+  cart          Cart?
+  wishlist      Wishlist?
+  orders        Order[]
+  reviews       Review[]
+  refreshTokens RefreshToken[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -444,4 +445,18 @@ model Review {
   @@unique([userId, productId])
   @@index([productId, isApproved])
   @@map("reviews")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  tokenHash String    @unique
+  userId    String    @db.Uuid
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }

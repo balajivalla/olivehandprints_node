@@ -1,3 +1,4 @@
+import cookieParser from "cookie-parser";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -36,6 +37,8 @@ app.use(express.json());
 
 // Parse URL-encoded requests
 app.use(express.urlencoded({ extended: true }));
+
+app.use(cookieParser());
 
 // Main API routes
 app.use("/api", apiRoutes);
