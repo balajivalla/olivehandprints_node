@@ -1,3 +1,4 @@
+import type { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../config/database.js";
 import slugify from "slugify";
 
@@ -100,39 +101,93 @@ export const getProducts = async (
     limit: number;
   }
 ) => {
-  const where = {
-    status: "ACTIVE" as const,
+  const where: Prisma.ProductWhereInput = {
+    status: "ACTIVE",
 
-    ...(filters.categoryId && {
-      categoryId: filters.categoryId,
-    }),
-
-    ...(filters.search && {
+    // Include only active categories
+    // and categories with active parents
+    category: {
+      isActive: true,
       OR: [
         {
-          name: {
-            contains: filters.search,
-            mode: "insensitive" as const,
-          },
+          parentId: null,
         },
         {
-          brand: {
-            contains: filters.search,
-            mode: "insensitive" as const,
+          parent: {
+            isActive: true,
           },
         },
       ],
-    }),
+    },
+
+    AND: [
+      // Category and subcategory filtering
+      ...(filters.categoryId
+        ? [
+            {
+              OR: [
+                {
+                  categoryId: filters.categoryId,
+                },
+                {
+                  category: {
+                    parentId: filters.categoryId,
+                  },
+                },
+              ],
+            },
+          ]
+        : []),
+
+      // Product search filtering
+      ...(filters.search
+        ? [
+            {
+              OR: [
+                {
+                  name: {
+                    contains: filters.search,
+                    mode: "insensitive" as const,
+                  },
+                },
+                {
+                  brand: {
+                    contains: filters.search,
+                    mode: "insensitive" as const,
+                  },
+                },
+                {
+                  shortDescription: {
+                    contains: filters.search,
+                    mode: "insensitive" as const,
+                  },
+                },
+              ],
+            },
+          ]
+        : []),
+    ],
   };
 
+  // Calculate the number of records to skip
+  const skip = (filters.page - 1) * filters.limit;
+
+  // Retrieve products and total count
   const [products, total] = await prisma.$transaction([
     prisma.product.findMany({
       where,
       include: productInclude,
-      orderBy: {
-        createdAt: "desc",
-      },
-      skip: (filters.page - 1) * filters.limit,
+
+      orderBy: [
+        {
+          createdAt: "desc",
+        },
+        {
+          id: "desc",
+        },
+      ],
+
+      skip,
       take: filters.limit,
     }),
 
@@ -141,8 +196,10 @@ export const getProducts = async (
     }),
   ]);
 
+  // Return products with pagination information
   return {
     products,
+
     pagination: {
       total,
       page: filters.page,
