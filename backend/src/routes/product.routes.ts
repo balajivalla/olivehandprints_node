@@ -4,6 +4,7 @@ import {
   create,
   index,
   show,
+  showBySlug,
   update,
   changeStatus,
   destroy,
@@ -48,5 +49,7 @@ router.delete(
   authorizeRoles("ADMIN"),
   destroy
 );
+
+router.get("/slug/:slug", showBySlug);
 
 export default router;

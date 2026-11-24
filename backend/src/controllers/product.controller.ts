@@ -1,4 +1,6 @@
-import type { Request, Response } from "express";
+import { getProductBySlug } from "../services/product.service.js";
+
+import type { Request, Response, NextFunction, } from "express";
 
 import {
   createProductSchema,
@@ -119,6 +121,42 @@ export const show = async (
       success: false,
       message: "Unable to retrieve product",
     });
+  }
+};
+
+export const showBySlug = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const slug = req.params.slug;
+
+    if (
+      typeof slug !== "string" ||
+      !slug.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Product slug is required",
+      });
+    }
+
+    const product = await getProductBySlug(slug);
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: "Product not found",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: product,
+    });
+  } catch (error) {
+    next(error);
   }
 };
 

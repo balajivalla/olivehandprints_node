@@ -219,6 +219,83 @@ export const getProductById = async (id: string) => {
   });
 };
 
+export const getProductBySlug = async (
+  slug: string
+) => {
+  const product = await prisma.product.findFirst({
+    where: {
+      slug,
+      status: "ACTIVE",
+
+      category: {
+        isActive: true,
+        OR: [
+          {
+            parentId: null,
+          },
+          {
+            parent: {
+              isActive: true,
+            },
+          },
+        ],
+      },
+    },
+
+    include: {
+      category: {
+        include: {
+          parent: true,
+        },
+      },
+
+      images: {
+        orderBy: {
+          sortOrder: "asc",
+        },
+      },
+
+      attributes: {
+        include: {
+          values: true,
+        },
+      },
+
+      variants: {
+        where: {
+          isActive: true,
+        },
+
+        include: {
+          inventory: true,
+
+          images: {
+            orderBy: {
+              sortOrder: "asc",
+            },
+          },
+
+          attributeValues: {
+            include: {
+              attributeValue: {
+                include: {
+                  attribute: true,
+                },
+              },
+            },
+          },
+        },
+
+        orderBy: {
+          createdAt: "asc",
+        },
+      },
+    },
+  });
+
+  return product;
+};
+
 export const updateProduct = async (
   id: string,
   data: UpdateProductInput
