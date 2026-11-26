@@ -3,10 +3,12 @@ import { Router } from "express";
 import {
   register,
   login,
+  adminLogin,
   refresh,
   logout,
   me,
   adminOnly,
+  customerOnly,
 } from "../controllers/auth.controller.js";
 
 import {
@@ -16,16 +18,58 @@ import {
 
 const router = Router();
 
-// Public routes
-router.post("/register", register);
-router.post("/login", login);
-router.post("/refresh", refresh);
-router.post("/logout", logout);
+// PUBLIC AUTHENTICATION ROUTES
 
-// Authenticated routes
-router.get("/me", authenticate, authorizeRoles("CUSTOMER"), me);
+// Customer registration
+router.post(
+  "/register",
+  register
+);
 
-// Admin-only route
+// Customer login
+router.post(
+  "/login",
+  login
+);
+
+// Administrator login
+router.post(
+  "/admin-login",
+  adminLogin
+);
+
+// Refresh authentication session
+router.post(
+  "/refresh",
+  refresh
+);
+
+// Logout
+router.post(
+  "/logout",
+  logout
+);
+
+// AUTHENTICATED USER ROUTES
+
+// Both customer and administrator
+router.get(
+  "/me",
+  authenticate,
+  me
+);
+
+// CUSTOMER-ONLY ROUTES
+
+router.get(
+  "/customer-only",
+  authenticate,
+  authorizeRoles("CUSTOMER"),
+  customerOnly
+);
+
+// ADMINISTRATOR-ONLY ROUTES
+
 router.get(
   "/admin-only",
   authenticate,

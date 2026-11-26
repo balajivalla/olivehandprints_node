@@ -168,6 +168,17 @@ export const update = async (
 
     console.error("Update category error:", error);
 
+    if (message === "CATEGORY_HAS_CHILDREN") {
+      res.status(409).json({
+        success: false,
+
+        message:
+          "Cannot move a category containing subcategories under another category",
+      });
+
+      return;
+    }
+
     res.status(500).json({
       success: false,
       message: "Unable to update category",

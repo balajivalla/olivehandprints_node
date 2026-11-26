@@ -209,12 +209,31 @@ export const getProducts = async (
   };
 };
 
-export const getProductById = async (id: string) => {
+export const getProductById = async (
+  id: string
+) => {
   return prisma.product.findFirst({
     where: {
       id,
+
       status: "ACTIVE",
+
+      category: {
+        isActive: true,
+
+        OR: [
+          {
+            parentId: null,
+          },
+          {
+            parent: {
+              isActive: true,
+            },
+          },
+        ],
+      },
     },
+
     include: productInclude,
   });
 };

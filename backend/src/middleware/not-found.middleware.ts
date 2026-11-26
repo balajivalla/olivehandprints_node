@@ -1,4 +1,7 @@
-import type { Request, Response } from "express";
+import type {
+  Request,
+  Response,
+} from "express";
 
 export const notFoundHandler = (
   req: Request,
@@ -6,6 +9,8 @@ export const notFoundHandler = (
 ): void => {
   res.status(404).json({
     success: false,
-    message: `Route not found: ${req.method} ${req.originalUrl}`,
+
+    message:
+      `Route not found: ${req.method} ${req.originalUrl}`,
   });
 };

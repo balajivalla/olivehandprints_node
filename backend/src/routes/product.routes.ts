@@ -17,11 +17,29 @@ import {
 
 const router = Router();
 
-// Public routes
-router.get("/", index);
-router.get("/:id", show);
+// PUBLIC ROUTES
 
-// Admin-only routes
+// Get all products
+router.get(
+  "/",
+  index
+);
+
+// Get product by slug
+router.get(
+  "/slug/:slug",
+  showBySlug
+);
+
+// Get product by ID
+router.get(
+  "/:id",
+  show
+);
+
+// ADMINISTRATOR-ONLY ROUTES
+
+// Create product
 router.post(
   "/",
   authenticate,
@@ -29,6 +47,7 @@ router.post(
   create
 );
 
+// Update product
 router.put(
   "/:id",
   authenticate,
@@ -36,6 +55,7 @@ router.put(
   update
 );
 
+// Update product status
 router.patch(
   "/:id/status",
   authenticate,
@@ -43,13 +63,12 @@ router.patch(
   changeStatus
 );
 
+// Archive product
 router.delete(
   "/:id",
   authenticate,
   authorizeRoles("ADMIN"),
   destroy
 );
-
-router.get("/slug/:slug", showBySlug);
 
 export default router;

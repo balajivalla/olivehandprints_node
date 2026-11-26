@@ -93,12 +93,40 @@ export const getCategories = async () => {
   });
 };
 
-export const getCategoryById = async (id: string) => {
-  return prisma.category.findUnique({
-    where: { id },
+export const getCategoryById = async (
+  id: string
+) => {
+  return prisma.category.findFirst({
+    where: {
+      id,
+
+      isActive: true,
+
+      OR: [
+        {
+          parentId: null,
+        },
+        {
+          parent: {
+            isActive: true,
+          },
+        },
+      ],
+    },
+
     include: {
       parent: true,
-      children: true,
+
+      children: {
+        where: {
+          isActive: true,
+        },
+
+        orderBy: {
+          name: "asc",
+        },
+      },
+
       products: {
         where: {
           status: "ACTIVE",
@@ -112,6 +140,19 @@ export const updateCategory = async (
   id: string,
   data: UpdateCategoryInput
 ) => {
+  const childrenCount =
+    await prisma.category.count({
+      where: {
+        parentId: id,
+      },
+    });
+
+  if (childrenCount > 0) {
+    throw new Error(
+      "CATEGORY_HAS_CHILDREN"
+    );
+  }
+
   const existing = await prisma.category.findUnique({
     where: { id },
   });

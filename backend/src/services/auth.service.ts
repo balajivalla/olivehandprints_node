@@ -1,7 +1,16 @@
-import jwt, { type JwtPayload } from "jsonwebtoken";
+
+import jwt from "jsonwebtoken";
 
 import { prisma } from "../config/database.js";
 import { env } from "../config/env.js";
+
+import {
+  Prisma,
+} from "../generated/prisma/client.js";
+
+import type {
+  RegisterInput,
+} from "../validators/auth.validator.js";
 
 import {
   hashPassword,
@@ -12,8 +21,10 @@ import {
   generateAccessToken,
   generateRefreshToken,
   hashToken,
+  getTokenExpiresAt,
 } from "../utils/tokens.js";
 
+// Public user fields
 const publicUserSelect = {
   id: true,
   name: true,
@@ -22,88 +33,178 @@ const publicUserSelect = {
   role: true,
   isActive: true,
   createdAt: true,
-};
+} as const satisfies Prisma.UserSelect;
 
-export const registerUser = async (data: {
-  name: string;
-  email: string;
-  password: string;
-}) => {
-  const existingUser = await prisma.user.findUnique({
-    where: { email: data.email },
-  });
+// CUSTOMER REGISTRATION
+export const registerUser = async (
+  data: RegisterInput
+) => {
+  const email = data.email
+    .trim()
+    .toLowerCase();
+
+  // Check whether email already exists
+  const existingUser =
+    await prisma.user.findUnique({
+      where: {
+        email,
+      },
+
+      select: {
+        id: true,
+      },
+    });
 
   if (existingUser) {
-    throw new Error("EMAIL_ALREADY_EXISTS");
+    throw new Error(
+      "EMAIL_ALREADY_EXISTS"
+    );
   }
 
-  const hashedPassword = await hashPassword(data.password);
+  // Hash customer password
+  const hashedPassword =
+    await hashPassword(data.password);
 
-  return prisma.user.create({
-    data: {
-      name: data.name,
-      email: data.email,
-      password: hashedPassword,
-      role: "CUSTOMER",
-    },
-    select: publicUserSelect,
-  });
+  try {
+    // Create customer
+    return await prisma.user.create({
+      data: {
+        name: data.name.trim(),
+
+        email,
+
+        password: hashedPassword,
+
+        phone: data.phone ?? null,
+
+        role: "CUSTOMER",
+      },
+
+      select: publicUserSelect,
+    });
+
+  } catch (error) {
+    // Handle simultaneous registration requests
+    if (
+      error instanceof
+        Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      throw new Error(
+        "EMAIL_ALREADY_EXISTS"
+      );
+    }
+
+    throw error;
+  }
 };
 
+// USER LOGIN
 export const loginUser = async (
   email: string,
   password: string
 ) => {
-  const user = await prisma.user.findUnique({
-    where: { email },
-  });
+  const normalizedEmail =
+    email.trim().toLowerCase();
 
+  // Retrieve user with password
+  const user =
+    await prisma.user.findUnique({
+      where: {
+        email: normalizedEmail,
+      },
+
+      select: {
+        ...publicUserSelect,
+
+        password: true,
+      },
+    });
+
+  // Check whether user exists and is active
   if (!user || !user.isActive) {
-    throw new Error("INVALID_CREDENTIALS");
+    throw new Error(
+      "INVALID_CREDENTIALS"
+    );
   }
 
-  const passwordMatches = await comparePassword(
-    password,
-    user.password
-  );
+  // Compare supplied password
+  const passwordMatches =
+    await comparePassword(
+      password,
+      user.password
+    );
 
   if (!passwordMatches) {
-    throw new Error("INVALID_CREDENTIALS");
+    throw new Error(
+      "INVALID_CREDENTIALS"
+    );
   }
 
-  const {
-    password: ignoredPassword,
-    ...safeUser
-  } = user;
+  // Return only public user information
+  return {
+    id: user.id,
 
-  return safeUser;
+    name: user.name,
+
+    email: user.email,
+
+    phone: user.phone,
+
+    role: user.role,
+
+    isActive: user.isActive,
+
+    createdAt: user.createdAt,
+  };
 };
 
-export const createSession = async (userId: string) => {
-  const accessToken = generateAccessToken(userId);
-  const refreshToken = generateRefreshToken(userId);
+// CREATE AUTHENTICATION SESSION
+export const createSession = async (
+  userId: string
+) => {
+  // Generate access token
+  const accessToken =
+    generateAccessToken(userId);
 
+  // Generate refresh token
+  const refreshToken =
+    generateRefreshToken(userId);
+
+  // Store only the refresh token hash
   await prisma.refreshToken.create({
     data: {
       userId,
-      tokenHash: hashToken(refreshToken),
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+
+      tokenHash:
+        hashToken(refreshToken),
+
+      expiresAt:
+        getTokenExpiresAt(refreshToken),
     },
   });
 
   return {
     accessToken,
+
     refreshToken,
   };
 };
 
-export const refreshSession = async (token: string) => {
-  let payload: JwtPayload;
+// REFRESH AUTHENTICATION SESSION
+export const refreshSession = async (
+  token: string
+) => {
+  let userId: string;
 
+  // Verify refresh token
   try {
     const decoded = jwt.verify(
       token,
-      env.JWT_REFRESH_SECRET
+      env.JWT_REFRESH_SECRET,
+      {
+        algorithms: ["HS256"],
+      }
     );
 
     if (
@@ -113,90 +214,157 @@ export const refreshSession = async (token: string) => {
       return null;
     }
 
-    payload = decoded;
+    userId = decoded.sub;
+
   } catch {
     return null;
   }
 
+  // Generate hash of supplied refresh token
   const tokenHash = hashToken(token);
 
-  const existingToken = await prisma.refreshToken.findUnique({
-    where: { tokenHash },
-    include: { user: true },
-  });
+  // Find existing refresh token
+  const existingToken =
+    await prisma.refreshToken.findUnique({
+      where: {
+        tokenHash,
+      },
 
+      include: {
+        user: {
+          select: publicUserSelect,
+        },
+      },
+    });
+
+  // Validate stored refresh token
   if (
     !existingToken ||
     existingToken.revokedAt ||
     existingToken.expiresAt <= new Date() ||
-    existingToken.userId !== payload.sub ||
+    existingToken.userId !== userId ||
     !existingToken.user.isActive
   ) {
     return null;
   }
 
-  const accessToken = generateAccessToken(existingToken.userId);
-  const refreshToken = generateRefreshToken(existingToken.userId);
+  // Generate renewed tokens
+  const accessToken =
+    generateAccessToken(userId);
 
-  const rotated = await prisma.$transaction(async (tx) => {
-    const revoked = await tx.refreshToken.updateMany({
-      where: {
-        id: existingToken.id,
-        revokedAt: null,
-      },
-      data: {
-        revokedAt: new Date(),
-      },
-    });
+  const refreshToken =
+    generateRefreshToken(userId);
 
-    if (revoked.count !== 1) {
-      return false;
-    }
+  // Atomically revoke previous token
+  // and create replacement token
+  const rotated =
+    await prisma.$transaction(
+      async (tx) => {
+        const now = new Date();
 
-    await tx.refreshToken.create({
-      data: {
-        userId: existingToken.userId,
-        tokenHash: hashToken(refreshToken),
-        expiresAt: new Date(
-          Date.now() + 7 * 24 * 60 * 60 * 1000
-        ),
-      },
-    });
+        // Revoke previous token
+        const revoked =
+          await tx.refreshToken.updateMany({
+            where: {
+              id: existingToken.id,
 
-    return true;
-  });
+              userId,
+
+              revokedAt: null,
+
+              expiresAt: {
+                gt: now,
+              },
+
+              user: {
+                isActive: true,
+              },
+            },
+
+            data: {
+              revokedAt: now,
+            },
+          });
+
+        // Prevent reuse of a rotated token
+        if (revoked.count !== 1) {
+          return null;
+        }
+
+        // Retrieve latest user information
+        const user =
+          await tx.user.findUnique({
+            where: {
+              id: userId,
+            },
+
+            select: publicUserSelect,
+          });
+
+        if (!user || !user.isActive) {
+          return null;
+        }
+
+        // Store replacement refresh token
+        await tx.refreshToken.create({
+          data: {
+            userId,
+
+            tokenHash:
+              hashToken(refreshToken),
+
+            expiresAt:
+              getTokenExpiresAt(
+                refreshToken
+              ),
+          },
+        });
+
+        return user;
+      }
+    );
 
   if (!rotated) {
     return null;
   }
 
-  const {
-    password: ignoredPassword,
-    ...safeUser
-  } = existingToken.user;
-
   return {
-    user: safeUser,
+    user: rotated,
+
     accessToken,
+
     refreshToken,
   };
 };
 
-export const revokeRefreshToken = async (token: string) => {
+// REVOKE REFRESH TOKEN
+export const revokeRefreshToken = async (
+  token: string
+): Promise<void> => {
   await prisma.refreshToken.updateMany({
     where: {
       tokenHash: hashToken(token),
+
       revokedAt: null,
     },
+
     data: {
       revokedAt: new Date(),
     },
   });
 };
 
-export const getPublicUser = async (userId: string) => {
+// GET PUBLIC USER INFORMATION
+export const getPublicUser = async (
+  userId: string
+) => {
   return prisma.user.findUnique({
-    where: { id: userId },
+    where: {
+      id: userId,
+
+      isActive: true,
+    },
+
     select: publicUserSelect,
   });
 };

@@ -15,11 +15,20 @@ import {
 
 const router = Router();
 
-// Public routes
-router.get("/", index);
-router.get("/:id", show);
+// PUBLIC ROUTES
 
-// Admin-only routes
+router.get(
+  "/",
+  index
+);
+
+router.get(
+  "/:id",
+  show
+);
+
+// ADMINISTRATOR-ONLY ROUTES
+
 router.post(
   "/",
   authenticate,
