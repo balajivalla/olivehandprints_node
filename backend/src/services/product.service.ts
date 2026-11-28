@@ -1,10 +1,11 @@
-import type { Prisma } from "../generated/prisma/client.js";
+import { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../config/database.js";
 import slugify from "slugify";
 
 import type {
   CreateProductInput,
   UpdateProductInput,
+  ProductQueryInput,
 } from "../validators/product.validator.js";
 
 const generateUniqueSlug = async (
@@ -52,7 +53,7 @@ const productInclude = {
       inventory: true,
     },
   },
-};
+} satisfies Prisma.ProductInclude;
 
 export const createProduct = async (
   data: CreateProductInput
@@ -93,121 +94,358 @@ export const createProduct = async (
   });
 };
 
-export const getProducts = async (
-  filters: {
-    search?: string;
-    categoryId?: string;
-    page: number;
-    limit: number;
+
+export async function getProducts(
+  filters: ProductQueryInput
+) {
+  const {
+    search,
+    categoryId,
+    minPrice,
+    maxPrice,
+    featured,
+    inStock,
+    sort = "newest",
+    page = 1,
+    limit = 12,
+  } = filters;
+
+  const offset = (page - 1) * limit;
+
+  // ---------------------------------------
+  // 1. Product-level conditions
+  // ---------------------------------------
+
+  const conditions: Prisma.Sql[] = [
+    Prisma.sql`p."status" = 'ACTIVE'`,
+
+    Prisma.sql`c."isActive" = true`,
+
+    Prisma.sql`
+      (
+        c."parentId" IS NULL
+        OR parent."isActive" = true
+      )
+    `,
+  ];
+
+  // Search products
+  // Search products by name, brand,
+  // short description and full description
+  if (search?.trim()) {
+    const keyword = search.trim();
+
+    conditions.push(
+      Prisma.sql`
+        (
+          STRPOS(
+            LOWER(p."name"),
+            LOWER(${keyword})
+          ) > 0
+
+          OR STRPOS(
+            LOWER(COALESCE(p."brand", '')),
+            LOWER(${keyword})
+          ) > 0
+
+          OR STRPOS(
+            LOWER(COALESCE(p."shortDescription", '')),
+            LOWER(${keyword})
+          ) > 0
+
+          OR STRPOS(
+            LOWER(COALESCE(p."description", '')),
+            LOWER(${keyword})
+          ) > 0
+        )
+      `
+    );
   }
-) => {
-  const where: Prisma.ProductWhereInput = {
-    status: "ACTIVE",
 
-    // Include only active categories
-    // and categories with active parents
-    category: {
-      isActive: true,
-      OR: [
-        {
-          parentId: null,
-        },
-        {
-          parent: {
-            isActive: true,
-          },
-        },
-      ],
-    },
+  // Parent category or subcategory
+  if (categoryId) {
+    conditions.push(
+      Prisma.sql`
+        (
+          p."categoryId" = ${categoryId}::uuid
+          OR c."parentId" = ${categoryId}::uuid
+        )
+      `
+    );
+  }
 
-    AND: [
-      // Category and subcategory filtering
-      ...(filters.categoryId
-        ? [
+  // Featured products
+  if (featured !== undefined) {
+    conditions.push(
+      Prisma.sql`p."isFeatured" = ${featured}`
+    );
+  }
+
+  // ---------------------------------------
+  // 2. Variant-level conditions
+  // ---------------------------------------
+
+  const variantConditions: Prisma.Sql[] = [
+    Prisma.sql`v."isActive" = true`,
+  ];
+
+  if (minPrice !== undefined) {
+    variantConditions.push(
+      Prisma.sql`v."price" >= ${minPrice}::numeric`
+    );
+  }
+
+  if (maxPrice !== undefined) {
+    variantConditions.push(
+      Prisma.sql`v."price" <= ${maxPrice}::numeric`
+    );
+  }
+
+  // Available inventory
+  if (inStock === true) {
+    variantConditions.push(
+      Prisma.sql`
+        COALESCE(
+          i."quantity" - i."reservedQuantity",
+          0
+        ) > 0
+      `
+    );
+  }
+
+  const variantWhere = Prisma.join(
+    variantConditions,
+    " AND "
+  );
+
+  const requiresMatchingVariant =
+    minPrice !== undefined ||
+    maxPrice !== undefined ||
+    inStock === true;
+
+  // Exclude products without an eligible variant
+  // when price or stock filters are applied.
+  if (requiresMatchingVariant) {
+    conditions.push(
+      Prisma.sql`vp."minPrice" IS NOT NULL`
+    );
+  }
+
+  // inStock=false means products with no
+  // active variant having available stock.
+  if (inStock === false) {
+    conditions.push(
+      Prisma.sql`
+        NOT EXISTS (
+          SELECT 1
+
+          FROM "product_variants" sv
+
+          INNER JOIN "inventory" si
+            ON si."variantId" = sv."id"
+
+          WHERE sv."productId" = p."id"
+            AND sv."isActive" = true
+            AND (
+              si."quantity" -
+              si."reservedQuantity"
+            ) > 0
+        )
+      `
+    );
+  }
+
+  const whereClause = Prisma.join(
+    conditions,
+    " AND "
+  );
+
+  // ---------------------------------------
+  // 3. Sorting
+  // ---------------------------------------
+
+  let orderBy: Prisma.Sql;
+
+  switch (sort) {
+    case "oldest":
+      orderBy = Prisma.sql`
+        p."createdAt" ASC,
+        p."id" ASC
+      `;
+      break;
+
+    case "name_asc":
+      orderBy = Prisma.sql`
+        LOWER(p."name") ASC,
+        p."id" ASC
+      `;
+      break;
+
+    case "name_desc":
+      orderBy = Prisma.sql`
+        LOWER(p."name") DESC,
+        p."id" ASC
+      `;
+      break;
+
+    case "price_asc":
+      orderBy = Prisma.sql`
+        vp."minPrice" ASC NULLS LAST,
+        p."id" ASC
+      `;
+      break;
+
+    case "price_desc":
+      orderBy = Prisma.sql`
+        vp."minPrice" DESC NULLS LAST,
+        p."id" ASC
+      `;
+      break;
+
+    case "newest":
+    default:
+      orderBy = Prisma.sql`
+        p."createdAt" DESC,
+        p."id" DESC
+      `;
+      break;
+  }
+
+  // ---------------------------------------
+  // 4. Shared SQL query
+  // ---------------------------------------
+
+  const fromClause = Prisma.sql`
+    FROM "products" p
+
+    INNER JOIN "categories" c
+      ON c."id" = p."categoryId"
+
+    LEFT JOIN "categories" parent
+      ON parent."id" = c."parentId"
+
+    LEFT JOIN LATERAL (
+      SELECT MIN(v."price") AS "minPrice"
+
+      FROM "product_variants" v
+
+      LEFT JOIN "inventory" i
+        ON i."variantId" = v."id"
+
+      WHERE v."productId" = p."id"
+        AND ${variantWhere}
+
+    ) vp ON true
+
+    WHERE ${whereClause}
+  `;
+
+  // ---------------------------------------
+  // 5. Database transaction
+  // ---------------------------------------
+
+  return prisma.$transaction(
+    async (tx) => {
+      // Retrieve filtered product count
+      const countResult = await tx.$queryRaw<
+        { total: bigint }[]
+      >(
+        Prisma.sql`
+          SELECT COUNT(*) AS "total"
+          ${fromClause}
+        `
+      );
+
+      const total = Number(
+        countResult[0]?.total ?? 0
+      );
+
+      // Retrieve product IDs in sorted order
+      const rows = await tx.$queryRaw<
+        {
+          id: string;
+          displayPrice: Prisma.Decimal | null;
+        }[]
+      >(
+        Prisma.sql`
+          SELECT
+            p."id",
+            vp."minPrice" AS "displayPrice"
+
+          ${fromClause}
+
+          ORDER BY ${orderBy}
+
+          LIMIT ${limit}
+          OFFSET ${offset}
+        `
+      );
+
+      const productIds = rows.map(
+        (row) => row.id
+      );
+
+      // Retrieve complete product information
+      const products =
+        productIds.length > 0
+          ? await tx.product.findMany({
+              where: {
+                id: {
+                  in: productIds,
+                },
+              },
+              include: productInclude,
+            })
+          : [];
+
+      // Prisma findMany does not guarantee
+      // the same order as the supplied IDs.
+      const productMap = new Map(
+        products.map((product) => [
+          product.id,
+          product,
+        ])
+      );
+
+      const orderedProducts = rows.flatMap(
+        (row) => {
+          const product = productMap.get(row.id);
+
+          if (!product) {
+            return [];
+          }
+
+          return [
             {
-              OR: [
-                {
-                  categoryId: filters.categoryId,
-                },
-                {
-                  category: {
-                    parentId: filters.categoryId,
-                  },
-                },
-              ],
+              ...product,
+
+              displayPrice:
+                row.displayPrice?.toString() ??
+                null,
             },
-          ]
-        : []),
+          ];
+        }
+      );
 
-      // Product search filtering
-      ...(filters.search
-        ? [
-            {
-              OR: [
-                {
-                  name: {
-                    contains: filters.search,
-                    mode: "insensitive" as const,
-                  },
-                },
-                {
-                  brand: {
-                    contains: filters.search,
-                    mode: "insensitive" as const,
-                  },
-                },
-                {
-                  shortDescription: {
-                    contains: filters.search,
-                    mode: "insensitive" as const,
-                  },
-                },
-              ],
-            },
-          ]
-        : []),
-    ],
-  };
+      return {
+        products: orderedProducts,
 
-  // Calculate the number of records to skip
-  const skip = (filters.page - 1) * filters.limit;
-
-  // Retrieve products and total count
-  const [products, total] = await prisma.$transaction([
-    prisma.product.findMany({
-      where,
-      include: productInclude,
-
-      orderBy: [
-        {
-          createdAt: "desc",
+        pagination: {
+          total,
+          page,
+          limit,
+          totalPages: Math.ceil(total / limit),
         },
-        {
-          id: "desc",
-        },
-      ],
-
-      skip,
-      take: filters.limit,
-    }),
-
-    prisma.product.count({
-      where,
-    }),
-  ]);
-
-  // Return products with pagination information
-  return {
-    products,
-
-    pagination: {
-      total,
-      page: filters.page,
-      limit: filters.limit,
-      totalPages: Math.ceil(total / filters.limit),
+      };
     },
-  };
-};
+    {
+      isolationLevel:
+        Prisma.TransactionIsolationLevel
+          .RepeatableRead,
+    }
+  );
+}
+
 
 export const getProductById = async (
   id: string

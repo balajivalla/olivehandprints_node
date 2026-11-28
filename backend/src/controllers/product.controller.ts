@@ -142,7 +142,7 @@ export const showBySlug = async (
       });
     }
 
-    const product = await getProductBySlug(slug);
+    const product = await getProductBySlug(slug.trim());
 
     if (!product) {
       return res.status(404).json({
