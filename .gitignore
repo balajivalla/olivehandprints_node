@@ -15,6 +15,7 @@ dist/
 build/
 
 # Logs
+*.tsbuildinfo
 *.log
 npm-debug.log*
 
@@ -25,6 +26,9 @@ backend/src/generated/
 # IDE
 .vscode/
 .idea/
+
+coverage/
+.vercel/
 
 # OS
 .DS_Store
